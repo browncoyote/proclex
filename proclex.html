@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>proclex v1.3.0 — Fail-Closed Compiler &amp; Wire Inspector</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #171e26;
+      --border: #2a3542;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --warn: #d29922;
+      --err: #f85149;
+      --blue: #58a6ff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 20px; }
+    h1 { font-size: 1.35rem; margin: 0; font-family: var(--mono); }
+    .badge { font-family: var(--mono); font-size: 0.78rem; padding: 3px 8px; border-radius: 999px; background: #1f2d24; color: var(--accent); border: 1px solid #2ea04366; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+    .card h2 { font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 12px 0; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+    input[type="text"], input[type="number"] {
+      width: 100%; background: #0b0f14; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 9px 11px; font-family: var(--mono); font-size: 0.92rem;
+    }
+    .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    button {
+      background: #212934; color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+      padding: 6px 10px; font-family: var(--mono); font-size: 0.78rem; cursor: pointer;
+    }
+    button:hover { border-color: var(--blue); }
+    button.bad { border-color: #f8514955; color: #ffa198; }
+    .status {
+      margin-top: 12px; padding: 10px 12px; border-radius: 6px; font-family: var(--mono); font-size: 0.86rem;
+      border: 1px solid var(--border); background: #0b0f14; white-space: pre-wrap; word-break: break-word;
+    }
+    .status.ok { border-color: #2ea04388; color: var(--accent); }
+    .status.err { border-color: #f8514988; color: var(--err); }
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.8rem; }
+    th, td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .hex { color: var(--blue); font-family: var(--mono); word-break: break-all; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>proclex <span style="color:var(--muted)">v1.3.0</span></h1>
+    <span class="badge">FAIL-CLOSED + HMAC-SHA256 ENVELOPE</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Directive Input &amp; Presets</h2>
+      <label for="directive">Token Stream (space-separated)</label>
+      <input id="directive" type="text" value="f rx mora D3 &amp; clr D1 l wait D2" />
+
+      <div class="presets">
+        <button data-dir="f rx mora D3 &amp; clr D1 l wait D2">Valid: IF/ELSE</button>
+        <button data-dir="f wait &lt; D3 mora D2 f green">Valid: Guarded</button>
+        <button data-dir="rst -neg &amp; wait D2 rpt D3">Valid: Numeric rpt</button>
+        <button class="bad" data-dir="mora &amp; red">Reject: Action red</button>
+        <button class="bad" data-dir="mora f green f red">Reject: Multi-f</button>
+        <button class="bad" data-dir="kish D3">Reject: kish D3</button>
+        <button class="bad" data-dir="rpt D2">Reject: Bare rpt</button>
+        <button class="bad" data-dir="kael &lt; D3">Reject: kael &lt;</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="keyId">key_id</label>
+          <input id="keyId" type="number" min="0" max="65535" value="1" />
+        </div>
+        <div>
+          <label for="srcId">src_id (hex)</label>
+          <input id="srcId" type="text" value="2001" />
+        </div>
+        <div>
+          <label for="dstId">dst_id (hex)</label>
+          <input id="dstId" type="text" value="1001" />
+        </div>
+        <div>
+          <label for="ctr">ctr</label>
+          <input id="ctr" type="number" min="0" value="42" />
+        </div>
+      </div>
+
+      <div style="margin-top:10px;">
+        <label for="secret">Shared Key Secret</label>
+        <input id="secret" type="text" value="alpha-operator-secret-key" />
+      </div>
+
+      <div id="compileStatus" class="status ok">Ready</div>
+    </div>
+
+    <div class="card">
+      <h2>Compiled AST &amp; Wire Envelope</h2>
+      <label>Formatted Execution Plan</label>
+      <div id="astOut" class="status"></div>
+
+      <label style="margin-top:12px;">Inner 5-Bit Frame ([count][MSB stream])</label>
+      <div id="frameOut" class="status hex"></div>
+
+      <label style="margin-top:12px;">Authenticated Wire Envelope (11B hdr + frame + 8B MAC)</label>
+      <div id="envOut" class="status hex"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>5-Bit Lexicon &amp; Second-Pass Token Rules</h2>
+    <table id="lexTable">
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Token</th>
+          <th>Cond</th>
+          <th>Action</th>
+          <th>-neg</th>
+          <th>Data Slot</th>
+          <th>Constraint</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const LEXICON = [
+  "res0","f","l","&","-neg","rpt",
+  "D0","D1","D2","D3","D4",
+  "<",">","self","all","tx",
+  "rx","sig","vec","mora","kish",
+  "rst","clr","kael","wait","cyk",
+  "green","red","res28","res29","res30","res31"
+];
+const TOKEN_TO_CODE = Object.fromEntries(LEXICON.map((t, i) => [t, i]));
+const DATA_SLOTS = { D0: 0, D1: 1, D2: 2, D3: 3, D4: 4 };
+const SCOPE_TOKENS = new Set(["self", "all"]);
+const PURE_ACTION_VERBS = new Set(["mora", "kish", "clr", "kael", "wait", "cyk", "vec", "rpt", "rst"]);
+const DUAL_ROLE_TOKENS = new Set(["rx", "tx", "sig"]);
+const CONDITION_ONLY_TOKENS = new Set(["green", "red"]);
+const COMPARISON_TOKENS = new Set(["<", ">"]);
+const KNOWN_TRUE_CONDITIONS = new Set([...CONDITION_ONLY_TOKENS, ...DUAL_ROLE_TOKENS, ...SCOPE_TOKENS]);
+const RESERVED_TOKENS = new Set(["res0", "res28", "res29", "res30", "res31"]);
+const NUMERIC_CAPABLE_TOKENS = new Set(["wait", "cyk", "vec"]);
+const METRIC_CONDITION_TOKENS = new Set(["wait", "cyk"]);
+
+const TOKEN_RULES = {
+  self:  { cond: true,  act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  all:   { cond: true,  act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  tx:    { cond: true,  act: true,  neg: true, data: false, numReq: false, cmp: false },
+  rx:    { cond: true,  act: true,  neg: true, data: false, numReq: false, cmp: false },
+  sig:   { cond: true,  act: true,  neg: true, data: false, numReq: false, cmp: false },
+  green: { cond: true,  act: false, neg: true, data: false, numReq: false, cmp: false },
+  red:   { cond: true,  act: false, neg: true, data: false, numReq: false, cmp: false },
+  mora:  { cond: false, act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  kish:  { cond: false, act: true,  neg: true, data: false, numReq: false, cmp: false },
+  clr:   { cond: false, act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  kael:  { cond: false, act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  vec:   { cond: false, act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  wait:  { cond: true,  act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  cyk:   { cond: true,  act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  rpt:   { cond: false, act: true,  neg: true, data: true,  numReq: true,  cmp: false },
+  rst:   { cond: false, act: true,  neg: true, data: true,  numReq: false, cmp: false },
+  "<":   { cond: true,  act: true,  neg: true, data: true,  numReq: true,  cmp: true  },
+  ">":   { cond: true,  act: true,  neg: true, data: true,  numReq: true,  cmp: true  },
+};
+
+function fail(msg) { throw new Error(msg); }
+
+function validateTokens(tokens) {
+  if (!tokens.length) fail("malform: empty directive");
+  if (tokens.length > 255) fail("malform: directive exceeds 255 tokens");
+  for (const tok of tokens) {
+    if (!(tok in TOKEN_TO_CODE)) fail(`malform: unknown token '${tok}'`);
+    if (RESERVED_TOKENS.has(tok)) fail(`malform: '${tok}' is reserved`);
+  }
+  if (tokens[0] === "-neg") fail("malform: leading -neg has no preceding token");
+  if (tokens[0] in DATA_SLOTS) fail(`malform: leading data slot ${tokens[0]} has no preceding token`);
+  for (let i = 0; i < tokens.length - 1; i++) {
+    if (tokens[i] === "-neg" && tokens[i + 1] === "-neg") fail("malform: double negation (-neg -neg)");
+    if (COMPARISON_TOKENS.has(tokens[i]) && COMPARISON_TOKENS.has(tokens[i + 1])) {
+      fail(`malform: consecutive comparison operators '${tokens[i]}' '${tokens[i + 1]}'`);
+    }
+  }
+  const blocked = new Set(["f", "l", "&", ...Object.keys(DATA_SLOTS)]);
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i] in DATA_SLOTS && blocked.has(tokens[i - 1])) {
+      fail(`malform: data slot ${tokens[i]} cannot follow '${tokens[i - 1]}'`);
+    }
+  }
+}
+
+function validateConditionTokens(cond, label) {
+  if (!cond.length) fail(`malform: empty ${label}`);
+  if (cond.some(t => t === "&" || t === "l" || t === "f")) {
+    fail(`malform: branching/parallel operator not allowed inside ${label}`);
+  }
+  for (const tok of cond) {
+    if (tok in DATA_SLOTS || tok === "-neg" || COMPARISON_TOKENS.has(tok)) continue;
+    if (!KNOWN_TRUE_CONDITIONS.has(tok) && !METRIC_CONDITION_TOKENS.has(tok)) {
+      fail(`malform: token '${tok}' is not valid in ${label}`);
+    }
+  }
+}
+
+function shouldStartBody(tok, currentCond, remaining) {
+  if (METRIC_CONDITION_TOKENS.has(tok)) {
+    return !(remaining.length > 1 && COMPARISON_TOKENS.has(remaining[1]));
+  }
+  if (PURE_ACTION_VERBS.has(tok)) return true;
+  if (DUAL_ROLE_TOKENS.has(tok) || SCOPE_TOKENS.has(tok)) {
+    if (!currentCond.length) return false;
+    for (let j = 1; j < remaining.length; j++) {
+      const nxt = remaining[j];
+      if (nxt === "l") break;
+      if (nxt === "&") return true;
+      if (PURE_ACTION_VERBS.has(nxt) || DUAL_ROLE_TOKENS.has(nxt) || SCOPE_TOKENS.has(nxt)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function splitBranches(tokens) {
+  if (tokens[0] !== "f") {
+    if (tokens.includes("l")) fail("malform: 'l' without leading 'f'");
+    return [[null, [...tokens]]];
+  }
+  const branches = [];
+  let i = 1, cond = [], body = [], inCond = true, seenElse = false;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    if (tok === "l") {
+      if (seenElse) fail("malform: duplicate 'l' else branch");
+      if (inCond) validateConditionTokens(cond, "condition before 'l'");
+      else if (!body.length) fail("malform: empty body before 'l'");
+      branches.push([cond, body]);
+      body = [];
+      if (i + 1 < tokens.length && tokens[i + 1] === "f") {
+        cond = []; inCond = true; i += 2; continue;
+      }
+      seenElse = true; cond = null; inCond = false; i += 1; continue;
+    }
+    if (inCond && shouldStartBody(tok, cond, tokens.slice(i))) {
+      if (!cond.length) fail(`malform: missing condition before '${tok}'`);
+      validateConditionTokens(cond, "branch condition");
+      inCond = false;
+    }
+    if (inCond) cond.push(tok); else body.push(tok);
+    i += 1;
+  }
+  if (inCond) fail(`malform: conditional branch missing action body after [${cond.join(" ")}]`);
+  if (!body.length) fail("malform: empty action body in conditional branch");
+  branches.push([cond, body]);
+  return branches;
+}
+
+function extractTrailingGuard(body) {
+  const fPos = [];
+  body.forEach((t, idx) => { if (t === "f") fPos.push(idx); });
+  if (!fPos.length) return [body, null];
+  if (fPos.length > 1) fail("malform: multiple trailing guard 'f' tokens in single branch body");
+  const idx = fPos[0];
+  if (idx === 0) fail("malform: trailing 'f' has no preceding action");
+  const act = body.slice(0, idx);
+  const g = body.slice(idx + 1);
+  validateConditionTokens(g, "trailing guard condition");
+  return [act, g];
+}
+
+function splitParallel(actionBody) {
+  const clauses = [[]];
+  for (const tok of actionBody) {
+    if (tok === "&") {
+      if (!clauses[clauses.length - 1].length) fail("malform: empty clause before '&'");
+      clauses.push([]);
+    } else {
+      clauses[clauses.length - 1].push(tok);
+    }
+  }
+  if (!clauses[clauses.length - 1].length) fail("malform: trailing '&' with empty clause");
+  return clauses;
+}
+
+function parseClauseItems(clause) {
+  const items = [];
+  for (const tok of clause) {
+    if (tok === "-neg") {
+      if (!items.length) fail("malform: leading -neg has no preceding token");
+      if (items[items.length - 1].neg) fail(`malform: duplicate -neg on '${items[items.length - 1].token}'`);
+      items[items.length - 1].neg = true;
+    } else if (tok in DATA_SLOTS) {
+      if (!items.length) fail(`malform: data slot ${tok} has no preceding token`);
+      if (items[items.length - 1].data !== null) fail(`malform: duplicate data slot on '${items[items.length - 1].token}'`);
+      items[items.length - 1].data = DATA_SLOTS[tok];
+    } else {
+      items.push({ token: tok, neg: false, data: null });
+    }
+  }
+  return items;
+}
+
+function validateCompiledClauses(branches) {
+  for (const b of branches) {
+    for (const [label, items] of [["branch condition", b.cond], ["trailing guard", b.guard]]) {
+      if (!items) continue;
+      let i = 0;
+      while (i < items.length) {
+        const item = items[i];
+        const rule = TOKEN_RULES[item.token];
+        if (!rule || !rule.cond) fail(`malform: token '${item.token}' is not allowed in ${label}`);
+        if (item.neg && !rule.neg) fail(`malform: -neg not allowed on '${item.token}'`);
+        if (item.data !== null && !rule.data) fail(`malform: data slot not allowed on '${item.token}' in ${label}`);
+        if (rule.numReq) fail(`malform: '${item.token}' requires a preceding metric token in ${label}`);
+        if (METRIC_CONDITION_TOKENS.has(item.token)) {
+          if (i + 1 >= items.length || !COMPARISON_TOKENS.has(items[i + 1].token)) {
+            fail(`malform: metric '${item.token}' in ${label} requires '<' or '>'`);
+          }
+          if (items[i + 1].data === null) {
+            fail(`malform: comparison '${items[i + 1].token}' in ${label} requires a data slot`);
+          }
+          i += 2; continue;
+        }
+        i += 1;
+      }
+    }
+    for (const clause of b.clauses) {
+      let lastNum = null;
+      for (const item of clause) {
+        const rule = TOKEN_RULES[item.token];
+        if (!rule || !rule.act) fail(`malform: token '${item.token}' is not allowed in action clause`);
+        if (item.neg && !rule.neg) fail(`malform: -neg not allowed on '${item.token}'`);
+        if (item.data !== null && !rule.data) fail(`malform: data slot not allowed on '${item.token}'`);
+        if (rule.numReq && !lastNum) fail(`malform: '${item.token}' requires a preceding numeric target (wait, cyk, or vec)`);
+        if (rule.cmp && item.data === null) fail(`malform: comparison '${item.token}' in action clause requires a data slot`);
+        if (NUMERIC_CAPABLE_TOKENS.has(item.token)) lastNum = item.token;
+        else if (!rule.cmp) lastNum = null;
+      }
+    }
+  }
+}
+
+function compileDirective(tokens) {
+  validateTokens(tokens);
+  const compiled = splitBranches(tokens).map(([cond, body], idx) => {
+    const [actBody, guardToks] = extractTrailingGuard(body);
+    return {
+      kind: cond !== null ? (idx === 0 ? "IF" : "ELIF") : "ELSE",
+      cond: cond ? parseClauseItems(cond) : null,
+      guard: guardToks ? parseClauseItems(guardToks) : null,
+      clauses: splitParallel(actBody).map(parseClauseItems),
+    };
+  });
+  validateCompiledClauses(compiled);
+  return compiled;
+}
+
+function fmtItem(item) {
+  const mods = [];
+  if (item.neg) mods.push("NOT");
+  if (item.data !== null) mods.push(`=${item.data}`);
+  return mods.length ? `${item.token}(${mods.join(" ")})` : item.token;
+}
+
+function formatBranches(branches) {
+  return branches.map(b => {
+    const c = b.cond ? b.cond.map(fmtItem).join(" AND ") : "";
+    const a = b.clauses.map(cl => cl.map(fmtItem).join(" ")).join(" & ");
+    const g = b.guard ? ` GUARD(${b.guard.map(fmtItem).join(" AND ")})` : "";
+    if (b.kind === "IF") return `IF (${c}) -> [${a}]${g}`;
+    if (b.kind === "ELIF") return `ELIF (${c}) -> [${a}]${g}`;
+    return `ELSE -> [${a}]${g}`;
+  }).join(" ; ");
+}
+
+function packFrame(tokens) {
+  let acc = 0, bits = 0;
+  const out = [tokens.length];
+  for (const tok of tokens) {
+    acc = (acc << 5) | (TOKEN_TO_CODE[tok] & 0x1f);
+    bits += 5;
+    while (bits >= 8) {
+      bits -= 8;
+      out.push((acc >> bits) & 0xff);
+      acc &= bits ? ((1 << bits) - 1) : 0;
+    }
+  }
+  if (bits > 0) out.push((acc << (8 - bits)) & 0xff);
+  return new Uint8Array(out);
+}
+
+function toHex(bytes) {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join(" ");
+}
+
+async function computeMac(secretStr, unsignedBytes) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw", enc.encode(secretStr), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const prefix = enc.encode("proclex-env-v1:cmd:");
+  const msg = new Uint8Array(prefix.length + unsignedBytes.length);
+  msg.set(prefix, 0);
+  msg.set(unsignedBytes, prefix.length);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+  return sig.slice(0, 8);
+}
+
+async function update() {
+  const raw = document.getElementById("directive").value.trim();
+  const tokens = raw ? raw.split(/\s+/) : [];
+  const statusEl = document.getElementById("compileStatus");
+  const astEl = document.getElementById("astOut");
+  const frameEl = document.getElementById("frameOut");
+  const envEl = document.getElementById("envOut");
+
+  try {
+    const branches = compileDirective(tokens);
+    const frame = packFrame(tokens);
+    const keyId = Number(document.getElementById("keyId").value) & 0xffff;
+    const srcId = parseInt(document.getElementById("srcId").value || "0", 16) & 0xffff;
+    const dstId = parseInt(document.getElementById("dstId").value || "0", 16) & 0xffff;
+    const ctr = Number(document.getElementById("ctr").value) >>> 0;
+    const secret = document.getElementById("secret").value;
+
+    const flags = dstId === 0xffff ? 1 : 0;
+    const verFlags = (1 << 5) | flags;
+    const hdr = new Uint8Array(11);
+    const view = new DataView(hdr.buffer);
+    view.setUint8(0, verFlags);
+    view.setUint16(1, keyId, false);
+    view.setUint16(3, srcId, false);
+    view.setUint16(5, dstId, false);
+    view.setUint32(7, ctr, false);
+
+    const unsigned = new Uint8Array(hdr.length + frame.length);
+    unsigned.set(hdr, 0);
+    unsigned.set(frame, hdr.length);
+
+    statusEl.className = "status ok";
+    statusEl.textContent = `VALID (${tokens.length} tokens, ${frame.length}B frame, ${unsigned.length + 8}B envelope)`;
+    astEl.textContent = formatBranches(branches);
+    frameEl.textContent = toHex(frame);
+
+    if (secret && window.crypto && crypto.subtle) {
+      const tag = await computeMac(secret, unsigned);
+      const full = new Uint8Array(unsigned.length + tag.length);
+      full.set(unsigned, 0);
+      full.set(tag, unsigned.length);
+      envEl.textContent = `[HDR] ${toHex(hdr)}\n[FRM] ${toHex(frame)}\n[MAC] ${toHex(tag)}`;
+    } else {
+      envEl.textContent = `[HDR] ${toHex(hdr)}\n[FRM] ${toHex(frame)}\n[MAC] (requires non-empty secret + WebCrypto)`;
+    }
+  } catch (err) {
+    statusEl.className = "status err";
+    statusEl.textContent = err.message;
+    astEl.textContent = "—";
+    frameEl.textContent = "—";
+    envEl.textContent = "—";
+  }
+}
+
+const tbody = document.querySelector("#lexTable tbody");
+LEXICON.forEach((tok, code) => {
+  const r = TOKEN_RULES[tok];
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td>${code}</td>
+    <td><strong>${tok}</strong></td>
+    <td>${r ? (r.cond ? "yes" : "—") : "control"}</td>
+    <td>${r ? (r.act ? "yes" : "—") : "control"}</td>
+    <td>${r ? (r.neg ? "yes" : "—") : "—"}</td>
+    <td>${r ? (r.data ? "D0..D4" : "no") : "—"}</td>
+    <td>${r ? (r.numReq ? "needs wait/cyk/vec" : (RESERVED_TOKENS.has(tok) ? "reserved" : "—")) : (RESERVED_TOKENS.has(tok) ? "reserved" : "syntax")}</td>
+  `;
+  tbody.appendChild(tr);
+});
+
+document.querySelectorAll("button[data-dir]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.getElementById("directive").value = btn.dataset.dir;
+    update();
+  });
+});
+["directive", "keyId", "srcId", "dstId", "ctr", "secret"].forEach(id => {
+  document.getElementById(id).addEventListener("input", update);
+});
+update();
+</script>
+</body>
+</html>
